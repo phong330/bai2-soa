@@ -3,13 +3,15 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { productServiceUrl } from '../config';
 import {
   AddOrderItemDto,
   CreateOrderDto,
+  CreateOrderItemsDto,
   UpdateOrderDto,
   UpdateOrderItemDto,
 } from './order.dto';
@@ -35,13 +37,30 @@ export type Product = {
  * =====================================================================
  */
 @Injectable()
-export class OrdersService {
+export class OrdersService implements OnModuleInit {
   constructor(
     @InjectRepository(Order)
     private readonly orders: Repository<Order>, // Repository quản lý bảng orders trong OrderDB
     @InjectRepository(OrderItem)
     private readonly items: Repository<OrderItem>, // Repository quản lý bảng order_items
+    private readonly dataSource: DataSource,
   ) {}
+
+  /**
+   * Tự động đảm bảo cột customer_email tồn tại trong bảng dbo.orders (Bài TH 6)
+   */
+  async onModuleInit() {
+    try {
+      await this.dataSource.query(`
+        IF COL_LENGTH('dbo.orders', 'customer_email') IS NULL
+        BEGIN
+          ALTER TABLE dbo.orders ADD customer_email VARCHAR(255) NULL;
+        END
+      `);
+    } catch (err) {
+      console.warn('Không thể tự kiểm tra cột customer_email:', err);
+    }
+  }
 
   /**
    * =====================================================================
@@ -85,13 +104,40 @@ export class OrdersService {
    * =====================================================================
    */
   async create(dto: CreateOrderDto, authorization?: string) {
-    if (!dto.items || dto.items.length === 0) {
-      throw new BadRequestException('Đơn hàng phải có ít nhất 1 sản phẩm');
+    const customerName = (dto.customerName ?? dto.customer_name ?? '').trim();
+    const customerEmail = (dto.customerEmail ?? dto.customer_email ?? '').trim() || null;
+
+    if (!customerName) {
+      throw new BadRequestException('Thiếu tên khách hàng (customerName / customer_name)');
     }
+
+    // Luồng Bài TH 6 (2 bước): Nếu chưa gửi items, tạo đơn hàng rỗng để bước sau gọi POST /order_items
+    if (!dto.items || dto.items.length === 0) {
+      const emptyOrder = this.orders.create({
+        customerName,
+        customerEmail,
+        status: OrderStatus.PENDING,
+        totalAmount: 0,
+        items: [],
+      });
+      return this.orders.save(emptyOrder);
+    }
+
+    const normalizedItems = dto.items.map((item) => {
+      const productId = item.productId ?? item.product_id;
+      if (!productId) {
+        throw new BadRequestException('Thiếu productId / product_id trong danh sách sản phẩm');
+      }
+      return {
+        productId,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice ?? item.unit_price,
+      };
+    });
 
     // Bước 1: Kiểm tra tồn tại và số lượng tồn kho của tất cả sản phẩm
     const productMap = new Map<number, Product>();
-    for (const item of dto.items) {
+    for (const item of normalizedItems) {
       const product = await this.getProduct(item.productId, authorization);
       if (item.quantity > product.quantity) {
         throw new BadRequestException(
@@ -102,33 +148,119 @@ export class OrdersService {
     }
 
     // Bước 2: Trừ số lượng tồn kho trong Product Service
-    for (const item of dto.items) {
+    for (const item of normalizedItems) {
       const product = productMap.get(item.productId)!;
       const newStock = product.quantity - item.quantity;
       await this.updateProductStock(product.id, newStock, authorization);
     }
 
     // Bước 3: Tạo các dòng sản phẩm trong đơn hàng
-    const orderItems: OrderItem[] = dto.items.map((item) => {
+    const orderItems: OrderItem[] = normalizedItems.map((item) => {
       const product = productMap.get(item.productId)!;
       return this.items.create({
         productId: product.id,
         productName: product.name,
         quantity: item.quantity,
-        unitPrice: Number(product.price),
+        unitPrice: Number(item.unitPrice ?? product.price),
       });
     });
 
     // Bước 4: Tính tổng giá trị đơn và lưu vào OrderDB
     const totalAmount = this.calculateTotal(orderItems);
     const order = this.orders.create({
-      customerName: dto.customerName,
+      customerName,
+      customerEmail,
       status: OrderStatus.PENDING,
       totalAmount,
       items: orderItems,
     });
 
     return this.orders.save(order);
+  }
+
+  /**
+   * =====================================================================
+   * HÀM 3B (BÀI TH 6): THÊM SẢN PHẨM VÀO ĐƠN HÀNG QUA POST /order_items
+   * Hỗ trợ 1 item { order_id, product_id, quantity, unit_price }
+   * hoặc nhiều item { order_id, items: [...] }
+   * =====================================================================
+   */
+  async createOrderItems(dto: CreateOrderItemsDto, authorization?: string) {
+    const orderId = dto.order_id ?? dto.orderId;
+    if (!orderId) {
+      throw new BadRequestException('Thiếu mã đơn hàng (order_id)');
+    }
+
+    const order = await this.findOne(orderId);
+    if (order.status === OrderStatus.CANCELLED || order.status === OrderStatus.COMPLETED) {
+      throw new BadRequestException(
+        `Không thể thêm sản phẩm vào đơn hàng có trạng thái ${order.status}`,
+      );
+    }
+
+    const rawItems =
+      dto.items && dto.items.length > 0
+        ? dto.items
+        : [
+            {
+              productId: dto.productId ?? dto.product_id,
+              quantity: dto.quantity ?? 0,
+              unitPrice: dto.unitPrice ?? dto.unit_price,
+            },
+          ];
+
+    if (rawItems.length === 0) {
+      throw new BadRequestException('Cần ít nhất 1 sản phẩm để thêm vào đơn hàng');
+    }
+
+    const addedItems: OrderItem[] = [];
+
+    for (const raw of rawItems) {
+      const productId = raw.productId ?? raw.product_id;
+      const quantity = Number(raw.quantity ?? 0);
+      if (!productId || quantity < 1) {
+        throw new BadRequestException('Mỗi sản phẩm cần product_id >= 1 và quantity >= 1');
+      }
+
+      // Kiểm tra sản phẩm tồn tại ở Product Service
+      const product = await this.getProduct(productId, authorization);
+      if (quantity > product.quantity) {
+        throw new BadRequestException(
+          `Sản phẩm "${product.name}" không đủ tồn kho (hiện còn ${product.quantity}, yêu cầu ${quantity})`,
+        );
+      }
+
+      // Nếu caller yêu cầu trừ kho trực tiếp tại bước này
+      if (dto.updateStock) {
+        await this.updateProductStock(product.id, product.quantity - quantity, authorization);
+      }
+
+      const unitPrice = Number(raw.unitPrice ?? raw.unit_price ?? product.price);
+      const existingItem = order.items.find((i) => i.productId === productId);
+      if (existingItem) {
+        existingItem.quantity += quantity;
+        existingItem.unitPrice = unitPrice;
+        existingItem.productName = product.name;
+        addedItems.push(existingItem);
+      } else {
+        const newItem = this.items.create({
+          productId: product.id,
+          productName: product.name,
+          quantity,
+          unitPrice,
+        });
+        order.items.push(newItem);
+        addedItems.push(newItem);
+      }
+    }
+
+    order.totalAmount = this.calculateTotal(order.items);
+    const saved = await this.orders.save(order);
+    return {
+      message: 'Thêm sản phẩm vào đơn hàng thành công',
+      order: saved,
+      addedItems,
+    };
   }
 
   /**
@@ -202,13 +334,30 @@ export class OrdersService {
       order.status = reloaded.status;
     }
 
-    // Cập nhật tên khách hàng (nếu có)
-    if (dto.customerName) {
-      order.customerName = dto.customerName;
+    // Cập nhật tên khách hàng & email (nếu có)
+    const nextName = dto.customerName ?? dto.customer_name;
+    if (nextName) {
+      order.customerName = nextName;
+    }
+    const nextEmail = dto.customerEmail ?? dto.customer_email;
+    if (nextEmail !== undefined) {
+      order.customerEmail = nextEmail;
     }
 
     // Cập nhật lại toàn bộ danh sách sản phẩm trong đơn (nếu có)
     if (dto.items && dto.items.length > 0) {
+      const normalizedItems = dto.items.map((item) => {
+        const productId = item.productId ?? item.product_id;
+        if (!productId) {
+          throw new BadRequestException('Thiếu productId / product_id trong danh sách sản phẩm');
+        }
+        return {
+          productId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice ?? item.unit_price,
+        };
+      });
+
       if (order.status !== OrderStatus.CANCELLED) {
         // Hoàn lại tồn kho của các sản phẩm cũ
         for (const oldItem of order.items) {
@@ -226,7 +375,7 @@ export class OrdersService {
 
         // Kiểm tra tồn kho cho danh sách sản phẩm mới
         const productMap = new Map<number, Product>();
-        for (const newItem of dto.items) {
+        for (const newItem of normalizedItems) {
           const product = await this.getProduct(newItem.productId, authorization);
           if (newItem.quantity > product.quantity) {
             throw new BadRequestException(
@@ -237,7 +386,7 @@ export class OrdersService {
         }
 
         // Trừ tồn kho theo danh sách mới
-        for (const newItem of dto.items) {
+        for (const newItem of normalizedItems) {
           const product = productMap.get(newItem.productId)!;
           await this.updateProductStock(
             product.id,
@@ -248,13 +397,13 @@ export class OrdersService {
 
         // Lưu danh sách sản phẩm mới vào đơn hàng
         await this.items.remove(order.items);
-        order.items = dto.items.map((item) => {
+        order.items = normalizedItems.map((item) => {
           const product = productMap.get(item.productId)!;
           return this.items.create({
             productId: product.id,
             productName: product.name,
             quantity: item.quantity,
-            unitPrice: Number(product.price),
+            unitPrice: Number(item.unitPrice ?? product.price),
           });
         });
         order.totalAmount = this.calculateTotal(order.items);
@@ -309,8 +458,13 @@ export class OrdersService {
       );
     }
 
+    const productId = dto.productId ?? dto.product_id;
+    if (!productId) {
+      throw new BadRequestException('Thiếu mã sản phẩm (productId / product_id)');
+    }
+
     // Kiểm tra tồn kho tại Product Service
-    const product = await this.getProduct(dto.productId, authorization);
+    const product = await this.getProduct(productId, authorization);
     if (dto.quantity > product.quantity) {
       throw new BadRequestException(
         `Sản phẩm "${product.name}" không đủ tồn kho (hiện còn ${product.quantity}, yêu cầu ${dto.quantity})`,
@@ -324,18 +478,20 @@ export class OrdersService {
       authorization,
     );
 
+    const unitPrice = Number(dto.unitPrice ?? dto.unit_price ?? product.price);
+
     // Thêm mới hoặc cộng dồn số lượng nếu đã có sản phẩm này trong đơn
-    const existingItem = order.items.find((i) => i.productId === dto.productId);
+    const existingItem = order.items.find((i) => i.productId === productId);
     if (existingItem) {
       existingItem.quantity += dto.quantity;
-      existingItem.unitPrice = Number(product.price);
+      existingItem.unitPrice = unitPrice;
       existingItem.productName = product.name;
     } else {
       const newItem = this.items.create({
         productId: product.id,
         productName: product.name,
         quantity: dto.quantity,
-        unitPrice: Number(product.price),
+        unitPrice,
       });
       order.items.push(newItem);
     }

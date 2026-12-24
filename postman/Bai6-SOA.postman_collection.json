@@ -1,0 +1,182 @@
+{
+  "info": {
+    "name": "Bai TH 6 - SOA Quy Trinh Ban Hang & Kiem Thu",
+    "description": "Bộ API kiểm thử trọn quy trình Bài TH 6 theo kiến trúc SOA (Auth :3000 -> Product :3001 -> Order :3002 -> Report :3003).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "token", "value": "" },
+    { "key": "productId", "value": "1" },
+    { "key": "orderId", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "0. Dang nhap lay JWT Token (Auth :3000)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const json = pm.response.json();",
+              "if (json.token) pm.collectionVariables.set('token', json.token);",
+              "pm.test('HTTP 200/201 & co token', () => pm.expect(json.token).to.be.a('string'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userName\": \"admin\",\n  \"password\": \"MTIzNDU2\"\n}"
+        },
+        "url": "http://localhost:3000/login"
+      }
+    },
+    {
+      "name": "1. Chon san pham (GET :3001/products)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "http://localhost:3001/products"
+      }
+    },
+    {
+      "name": "2a. Tao don hang (POST :3002/orders)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const json = pm.response.json();",
+              "if (json.id) pm.collectionVariables.set('orderId', String(json.id));",
+              "pm.test('Tao don thanh cong', () => pm.expect(json.id).to.be.a('number'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_name\": \"Nguyen Van Khach\",\n  \"customer_email\": \"khachhang@gmail.com\"\n}"
+        },
+        "url": "http://localhost:3002/orders"
+      }
+    },
+    {
+      "name": "2b. Them san pham vao don (POST :3002/order_items)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_id\": {{orderId}},\n  \"items\": [\n    {\n      \"product_id\": {{productId}},\n      \"quantity\": 1,\n      \"unit_price\": 15000000\n    }\n  ]\n}"
+        },
+        "url": "http://localhost:3002/order_items"
+      }
+    },
+    {
+      "name": "2c. Cap nhat so luong ton kho (PUT :3001/products/:id)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 7\n}"
+        },
+        "url": "http://localhost:3001/products/{{productId}}"
+      }
+    },
+    {
+      "name": "3. Thanh toan & Van chuyen - completed (PUT :3002/orders/:id)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"completed\"\n}"
+        },
+        "url": "http://localhost:3002/orders/{{orderId}}"
+      }
+    },
+    {
+      "name": "4a. Tao bao cao don hang (POST :3003/reports/orders)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_id\": {{orderId}},\n  \"customer_name\": \"Nguyen Van Khach\",\n  \"items\": [\n    {\n      \"product_id\": {{productId}},\n      \"total_sold\": 1,\n      \"revenue\": 15000000,\n      \"cost\": 11500000\n    }\n  ]\n}"
+        },
+        "url": "http://localhost:3003/reports/orders"
+      }
+    },
+    {
+      "name": "4b. Tao bao cao san pham (POST :3003/reports/products)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"product_id\": {{productId}},\n  \"total_sold\": 1,\n  \"revenue\": 15000000,\n  \"cost\": 11500000\n}"
+        },
+        "url": "http://localhost:3003/reports/products"
+      }
+    },
+    {
+      "name": "5a. Thong ke tat ca don hang (GET :3003/reports/orders)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "http://localhost:3003/reports/orders"
+      }
+    },
+    {
+      "name": "5b. Thong ke don hang theo ID (GET :3003/reports/orders/:id)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "http://localhost:3003/reports/orders/{{orderId}}"
+      }
+    },
+    {
+      "name": "5c. Thong ke tat ca san pham (GET :3003/reports/products)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "http://localhost:3003/reports/products"
+      }
+    },
+    {
+      "name": "5d. Thong ke san pham theo ID (GET :3003/reports/products/:id)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "http://localhost:3003/reports/products/{{productId}}"
+      }
+    }
+  ]
+}

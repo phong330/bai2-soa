@@ -24,6 +24,9 @@ export class Order {
   @Column({ name: 'customer_name', type: 'varchar', length: 255 })
   customerName!: string;
 
+  @Column({ name: 'customer_email', type: 'varchar', length: 255, nullable: true })
+  customerEmail?: string | null;
+
   @Column({ type: 'varchar', length: 30, default: OrderStatus.PENDING })
   status!: OrderStatus;
 

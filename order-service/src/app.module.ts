@@ -5,6 +5,7 @@ import { dbConfig } from './config';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Order } from './orders/order.entity';
 import { OrderItem } from './orders/order-item.entity';
+import { OrderItemsController } from './orders/order-items.controller';
 import { OrdersController } from './orders/orders.controller';
 import { OrdersService } from './orders/orders.service';
 
@@ -18,7 +19,7 @@ import { OrdersService } from './orders/orders.service';
     TypeOrmModule.forFeature([Order, OrderItem]),
     JwtModule.register({ secret: 'baitap2_secret_key' }),
   ],
-  controllers: [OrdersController],
+  controllers: [OrdersController, OrderItemsController],
   providers: [OrdersService, JwtAuthGuard],
 })
 export class AppModule {}

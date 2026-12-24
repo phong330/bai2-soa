@@ -6,7 +6,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { orderServiceUrl, productServiceUrl } from '../config';
-import { GenerateReportDto, SetCostPriceDto } from './report.dto';
+import {
+  CreateReportRecordDto,
+  GenerateReportDto,
+  SetCostPriceDto,
+} from './report.dto';
 import { ProductCost } from './product-cost.entity';
 import { SavedReport } from './saved-report.entity';
 import { SavedReportItem } from './saved-report-item.entity';
@@ -168,6 +172,19 @@ export class ReportsService {
   }
 
   // =====================================================================
+  // CHỨC NĂNG 2B (BÀI TH 6): THỐNG KÊ CHI TIẾT 1 SẢN PHẨM THEO ID
+  // API: GET /reports/products/:id
+  // =====================================================================
+  async getReportByProductId(productId: number, authorization?: string) {
+    const productReports = await this.getReportByProducts(authorization);
+    const found = productReports.find((p) => p.productId === productId);
+    if (!found) {
+      throw new NotFoundException(`Không tìm thấy báo cáo cho sản phẩm ID: ${productId}`);
+    }
+    return found;
+  }
+
+  // =====================================================================
   // CHỨC NĂNG 3: BÁO CÁO THỐNG KÊ THEO ĐƠN HÀNG (REPORT BY ORDER)
   // Với từng đơn hàng: Khách hàng, Trạng thái, Doanh thu, Chi phí vốn, Lợi nhuận
   // =====================================================================
@@ -232,6 +249,217 @@ export class ReportsService {
         items: itemsDetail,
       };
     });
+  }
+
+  // =====================================================================
+  // CHỨC NĂNG 3B (BÀI TH 6): THỐNG KÊ CHI TIẾT 1 ĐƠN HÀNG THEO ID
+  // API: GET /reports/orders/:id
+  // =====================================================================
+  async getReportByOrderId(orderId: number, authorization?: string) {
+    const orderReports = await this.getReportByOrders(authorization);
+    const found = orderReports.find((o) => o.orderId === orderId);
+    if (!found) {
+      throw new NotFoundException(`Không tìm thấy báo cáo cho đơn hàng ID: ${orderId}`);
+    }
+    return found;
+  }
+
+  // =====================================================================
+  // CHỨC NĂNG 3C (BÀI TH 6): TẠO BÁO CÁO CHO ĐƠN HÀNG (POST /reports/orders)
+  // Lưu bản ghi báo cáo đơn hàng vào CSDL ReportDB
+  // =====================================================================
+  async createOrderReport(
+    dto: CreateReportRecordDto,
+    authorization?: string,
+  ) {
+    const orderId = dto.order_id ?? dto.orderId ?? 0;
+    const products = await this.fetchProducts(authorization).catch(() => []);
+    const productMap = new Map<number, Product>();
+    for (const p of products) productMap.set(p.id, p);
+
+    const rawItems =
+      dto.items && dto.items.length > 0
+        ? dto.items
+        : [
+            {
+              product_id: dto.product_id ?? dto.productId,
+              total_sold: dto.total_sold,
+              revenue: dto.revenue,
+              cost: dto.cost,
+            },
+          ];
+
+    let totalSold = 0;
+    let totalRevenue = 0;
+    let totalCost = 0;
+
+    const normalized = rawItems.map((item) => {
+      const pid = item.product_id ?? item.productId ?? 0;
+      const qty = Number(item.total_sold ?? item.quantity ?? 0);
+      const rev = Number(item.revenue ?? 0);
+      const cost = Number(item.cost ?? 0);
+      totalSold += qty;
+      totalRevenue += rev;
+      totalCost += cost;
+      return {
+        productId: pid,
+        productName:
+          item.product_name ??
+          productMap.get(pid)?.name ??
+          (pid ? `Sản phẩm #${pid}` : `Đơn hàng #${orderId}`),
+        totalSold: qty,
+        revenue: rev,
+        cost,
+        profit: rev - cost,
+      };
+    });
+
+    const totalProfit = totalRevenue - totalCost;
+    const title =
+      dto.title ||
+      (orderId
+        ? `Báo cáo đơn hàng #${orderId}${dto.customer_name ? ` - ${dto.customer_name}` : ''}`
+        : `Báo cáo đơn hàng - ${new Date().toLocaleString('vi-VN')}`);
+
+    const savedReport = await this.reportRepo.save(
+      this.reportRepo.create({
+        title,
+        totalInventory: 0,
+        totalSold,
+        totalRevenue,
+        totalCost,
+        totalProfit,
+      }),
+    );
+
+    const savedItem = await this.itemRepo.save(
+      this.itemRepo.create({
+        report: savedReport,
+        itemType: 'ORDER',
+        refId: orderId || savedReport.id,
+        name: title,
+        quantityStock: 0,
+        quantitySold: totalSold,
+        revenue: totalRevenue,
+        cost: totalCost,
+        profit: totalProfit,
+      }),
+    );
+
+    return {
+      message: 'Tạo báo cáo đơn hàng thành công',
+      reportId: savedReport.id,
+      orderId: orderId || savedReport.id,
+      title,
+      totalSold,
+      totalRevenue,
+      totalCost,
+      totalProfit,
+      items: normalized,
+      savedItemId: savedItem.id,
+      createdAt: savedReport.createdAt,
+    };
+  }
+
+  // =====================================================================
+  // CHỨC NĂNG 3D (BÀI TH 6): TẠO BÁO CÁO CHO SẢN PHẨM (POST /reports/products)
+  // Nhận danh sách { product_id, total_sold, revenue, cost } và lưu vào ReportDB
+  // =====================================================================
+  async createProductReport(
+    dto: CreateReportRecordDto,
+    authorization?: string,
+  ) {
+    const products = await this.fetchProducts(authorization).catch(() => []);
+    const productMap = new Map<number, Product>();
+    for (const p of products) productMap.set(p.id, p);
+
+    const rawItems =
+      dto.items && dto.items.length > 0
+        ? dto.items
+        : [
+            {
+              product_id: dto.product_id ?? dto.productId,
+              total_sold: dto.total_sold,
+              revenue: dto.revenue,
+              cost: dto.cost,
+            },
+          ];
+
+    let totalInventory = 0;
+    let totalSold = 0;
+    let totalRevenue = 0;
+    let totalCost = 0;
+
+    const prepared = rawItems.map((item) => {
+      const pid = item.product_id ?? item.productId ?? 0;
+      const prod = productMap.get(pid);
+      const stock = prod ? Number(prod.quantity) : 0;
+      const qty = Number(item.total_sold ?? item.quantity ?? 0);
+      const rev = Number(item.revenue ?? 0);
+      const cost = Number(item.cost ?? 0);
+      const profit = rev - cost;
+
+      totalInventory += stock;
+      totalSold += qty;
+      totalRevenue += rev;
+      totalCost += cost;
+
+      return {
+        productId: pid,
+        productName: item.product_name ?? prod?.name ?? `Sản phẩm #${pid}`,
+        quantityStock: stock,
+        totalSold: qty,
+        revenue: rev,
+        cost,
+        profit,
+      };
+    });
+
+    const totalProfit = totalRevenue - totalCost;
+    const title =
+      dto.title ||
+      `Báo cáo sản phẩm (${prepared.length} SP) - ${new Date().toLocaleString('vi-VN')}`;
+
+    const savedReport = await this.reportRepo.save(
+      this.reportRepo.create({
+        title,
+        totalInventory,
+        totalSold,
+        totalRevenue,
+        totalCost,
+        totalProfit,
+      }),
+    );
+
+    const savedItems = await this.itemRepo.save(
+      prepared.map((p) =>
+        this.itemRepo.create({
+          report: savedReport,
+          itemType: 'PRODUCT',
+          refId: p.productId,
+          name: p.productName,
+          quantityStock: p.quantityStock,
+          quantitySold: p.totalSold,
+          revenue: p.revenue,
+          cost: p.cost,
+          profit: p.profit,
+        }),
+      ),
+    );
+
+    return {
+      message: 'Tạo báo cáo sản phẩm thành công',
+      reportId: savedReport.id,
+      title,
+      totalInventory,
+      totalSold,
+      totalRevenue,
+      totalCost,
+      totalProfit,
+      items: prepared,
+      savedCount: savedItems.length,
+      createdAt: savedReport.createdAt,
+    };
   }
 
   // =====================================================================

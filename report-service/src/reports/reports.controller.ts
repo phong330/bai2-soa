@@ -11,7 +11,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { GenerateReportDto, SetCostPriceDto } from './report.dto';
+import {
+  CreateReportRecordDto,
+  GenerateReportDto,
+  SetCostPriceDto,
+} from './report.dto';
 import { ReportsService } from './reports.service';
 
 @UseGuards(JwtAuthGuard)
@@ -40,6 +44,31 @@ export class ReportsController {
   }
 
   /**
+   * [GET] /reports/products/:id (Bài TH 6)
+   * Chức năng: Thống kê bán hàng chi tiết theo ID sản phẩm
+   */
+  @Get('products/:id')
+  getReportByProductId(
+    @Param('id', ParseIntPipe) id: number,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.reportsService.getReportByProductId(id, authorization);
+  }
+
+  /**
+   * [POST] /reports/products (Bài TH 6)
+   * Chức năng: Tạo & lưu báo cáo cho sản phẩm vào CSDL ReportDB
+   * Tham số: { product_id, total_sold, revenue, cost } hoặc { items: [...] }
+   */
+  @Post('products')
+  createProductReport(
+    @Body() dto: CreateReportRecordDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.reportsService.createProductReport(dto, authorization);
+  }
+
+  /**
    * [GET] /reports/orders
    * Chức năng: Báo cáo chi tiết theo đơn hàng
    * Hỗ trợ lọc theo trạng thái: ?status=CONFIRMED, ?status=COMPLETED, v.v.
@@ -51,6 +80,30 @@ export class ReportsController {
     @Headers('authorization') authorization?: string,
   ) {
     return this.reportsService.getReportByOrders(authorization, status);
+  }
+
+  /**
+   * [GET] /reports/orders/:id (Bài TH 6)
+   * Chức năng: Thống kê bán hàng chi tiết theo ID đơn hàng
+   */
+  @Get('orders/:id')
+  getReportByOrderId(
+    @Param('id', ParseIntPipe) id: number,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.reportsService.getReportByOrderId(id, authorization);
+  }
+
+  /**
+   * [POST] /reports/orders (Bài TH 6)
+   * Chức năng: Tạo & lưu báo cáo cho đơn hàng vào CSDL ReportDB
+   */
+  @Post('orders')
+  createOrderReport(
+    @Body() dto: CreateReportRecordDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.reportsService.createOrderReport(dto, authorization);
   }
 
   /**

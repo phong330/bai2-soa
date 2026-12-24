@@ -25,6 +25,7 @@ BEGIN
     CREATE TABLE dbo.orders (
         id              INT IDENTITY(1,1) PRIMARY KEY,  -- Mã đơn hàng (tự tăng)
         customer_name   VARCHAR(255) NOT NULL,          -- Tên khách hàng
+        customer_email  VARCHAR(255) NULL,              -- Email khách hàng (Bài TH 6)
         status          VARCHAR(30) NOT NULL            -- Trạng thái đơn hàng
             DEFAULT 'PENDING'
             CHECK (status IN ('PENDING', 'CONFIRMED', 'SHIPPED', 'COMPLETED', 'CANCELLED')),
@@ -37,6 +38,15 @@ BEGIN
             DEFAULT SYSDATETIME()
     );
     PRINT N'==> Đã tạo bảng dbo.orders thành công.';
+END
+ELSE
+BEGIN
+    -- Đảm bảo có cột customer_email nếu bảng đã tồn tại từ Bài TH 4
+    IF COL_LENGTH('dbo.orders', 'customer_email') IS NULL
+    BEGIN
+        ALTER TABLE dbo.orders ADD customer_email VARCHAR(255) NULL;
+        PRINT N'==> Đã bổ sung cột customer_email vào bảng dbo.orders.';
+    END
 END
 GO
 

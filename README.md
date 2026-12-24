@@ -20,7 +20,9 @@ bai2/
 ├── order-service/       # Dịch vụ Quản lý Đơn hàng (Port 3002)
 ├── report-service/      # Dịch vụ Báo cáo Thống kê (Port 3003)
 ├── src/                 # Dịch vụ Xác thực Auth (Port 3000)
-├── dashboard.html       # Giao diện Web thao tác cho cả 4 dịch vụ
+├── dashboard.html       # Giao diện Web thao tác quy trình bán hàng & báo cáo (Bài 3, 4, 5, 6)
+├── postman/             # Bộ sưu tập Postman kiểm thử quy trình Bài 6
+├── test-soa-bai6.js     # Script kiểm thử tự động toàn bộ quy trình Bài 6
 └── start-all.bat        # File script hỗ trợ bật nhanh các dịch vụ
 ```
 
@@ -60,5 +62,10 @@ Mở 4 cửa sổ Terminal riêng biệt tại thư mục dự án và chạy c�
   npm run start
   ```
 
-### Bước 3: Sử dụng hệ thống
-Mở file `dashboard.html` trên trình duyệt web hoặc gọi API trực tiếp theo các cổng tương ứng (`:3000`, `:3001`, `:3002`, `:3003`).
+### Bước 3: Sử dụng & kiểm thử quy trình (Bài 6)
+* Mở file `dashboard.html` trên trình duyệt web để chạy trực quan quy trình mua hàng (chọn sản phẩm $\rightarrow$ đặt hàng $\rightarrow$ thanh toán `completed` $\rightarrow$ tạo báo cáo $\rightarrow$ thống kê).
+* Hoặc chạy kiểm thử tự động bằng 1 lệnh:
+  ```bash
+  node test-soa-bai6.js
+  ```
+* Hoặc import file `postman/Bai6-SOA.postman_collection.json` vào Postman để chạy từng API.
